@@ -189,8 +189,7 @@ analysis/.venv
 analysis/data
 analysis/visuals
 
-docs/ieee/*
-!docs/ieee/flake.nix
-!docs/ieee/flake.lock
+docs/ieee*
+RETEST_PLAN.md*
 
 *.tar.*
