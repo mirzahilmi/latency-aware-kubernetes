@@ -1,4 +1,6 @@
-FROM golang:1.25.2-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.25.2-bookworm AS builder
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 
 COPY ./go.mod ./go.sum ./
@@ -9,7 +11,7 @@ RUN \
 COPY . .
 RUN \
     --mount=type=cache,target=/go/pkg/mod \
-    go build -ldflags "-s -w" -mod=readonly -o=/artifact/program .
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags "-s -w" -mod=readonly -o=/artifact/program .
 
 FROM cgr.dev/chainguard/wolfi-base:latest
 WORKDIR /bin
