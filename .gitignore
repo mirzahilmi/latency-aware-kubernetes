@@ -193,3 +193,6 @@ docs/ieee*
 RETEST_PLAN.md*
 
 *.tar.*
+
+# traffic-suite.sh run data
+scripts/dataset*/
