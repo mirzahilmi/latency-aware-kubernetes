@@ -88,7 +88,7 @@ SSH_USER="member"
 # Delays on cni0 are lost whenever a worker reboots
 verify_delays() {
     jq -r '.nodes[] | "\(.hostname) \(.ip) \(.latency)"' "$CONFIG" | while read -r hostname ip latency; do
-        ssh "$SSH_USER@$ip" tc qdisc show dev cni0 < /dev/null | grep -q "delay $latency" ||
+        ssh "$SSH_USER@$ip" sudo -n tc qdisc show dev cni0 < /dev/null | grep -q "delay $latency" ||
             fail "$hostname has no $latency delay on cni0, run setup-nodes.sh"
     done
 }
