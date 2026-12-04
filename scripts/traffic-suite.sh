@@ -15,6 +15,8 @@ Environment variables:
                     uses SEED + N - 1; keep it equal across environments (default 42)
   PROMETHEUS_URL    remote-write to this Prometheus instead of writing CSV,
                     e.g. http://localhost:9090
+Runs whose compressed CSV already exists are skipped, so rerunning the same
+command after a failure resumes where it stopped.
 Example: $0 ewma
 Example: PROMETHEUS_URL=http://localhost:9090 $0 ewma 7 8
 EOF
@@ -141,7 +143,10 @@ REPETITIONS="${REPETITIONS:-3}"
 export DURATION_SECONDS="${DURATION_SECONDS:-420}"
 FIRST_SEED="${SEED:-42}"
 
-if [ -n "$PROMETHEUS_URL" ]; then
+if [ -z "$PROMETHEUS_URL" ]; then
+    # About 1 KB of CSV per request, so a suite fills the disk unless every run is compressed
+    command -v zstd > /dev/null || fail "zstd is required to compress the k6 CSV, run: sudo apt install zstd"
+else
     export K6_PROMETHEUS_RW_SERVER_URL="${PROMETHEUS_URL%/}/api/v1/write"
 fi
 
@@ -164,6 +169,14 @@ for repetition in $(seq 1 "$REPETITIONS"); do
     export SEED=$((FIRST_SEED + repetition - 1))
 
     for testcase in $TESTCASES; do
+        RUN_NAME="${ENVIRONMENT}_TESTCASE_${testcase}_REPETITION_${repetition}"
+        K6_CSV="dataset/RPS_DATASET_${RUN_NAME}.csv"
+
+        if [ -z "$PROMETHEUS_URL" ] && [ -f "$K6_CSV.zst" ]; then
+            echo "Skipping testcase $testcase repetition $repetition on $ENVIRONMENT, $K6_CSV.zst already exists"
+            continue
+        fi
+
         if [ "$ENVIRONMENT" = "EWMA" ]; then
             restart_proberv2 || fail "proberv2 restart failed before testcase $testcase repetition $repetition"
         fi
@@ -183,14 +196,24 @@ for repetition in $(seq 1 "$REPETITIONS"); do
                 --tag testcase="$testcase" \
                 --tag repetition="$repetition"
         else
-            set -- --out "csv=dataset/RPS_DATASET_${ENVIRONMENT}_TESTCASE_${testcase}_REPETITION_${repetition}.csv"
+            set -- --out "csv=$K6_CSV"
         fi
 
         echo "Running testcase $testcase repetition $repetition/$REPETITIONS on $ENVIRONMENT, mean req/s per node: $RATES"
         started_at="$(date --iso-8601=seconds)"
+        # A saturated load generator drops requests and inflates response times,
+        # so its CPU is recorded every second to find and discard such runs. The
+        # sample count stops the recorder on its own if the suite is killed mid-run.
+        vmstat -n -t 1 $((DURATION_SECONDS + 120)) > "dataset/LOADGEN_CPU_${RUN_NAME}.txt" &
+        cpu_recorder=$!
         # The load generator's CPU caps the load; these cut k6's own share of it
         GOGC=200 GOMEMLIMIT=3000MiB k6 run "$@" --no-thresholds --no-summary traffic-load.js
+        kill "$cpu_recorder"
         ended_at="$(date --iso-8601=seconds)"
+
+        if [ -z "$PROMETHEUS_URL" ]; then
+            zstd -q --rm "$K6_CSV" || fail "compressing $K6_CSV failed"
+        fi
         echo "$ENVIRONMENT,$testcase,$repetition,$started_at,$ended_at" >> "$RUN_TIMES_CSV"
 
         # Printed after k6 so the k6 error log can't bury it
