@@ -22,8 +22,8 @@
         "nftUpdateInterval": 10
     },
     "alpha": {
-        "ewmaLatency": 0.2,
-        "ewmaCpu": 0.3,
+        "ewmaLatency": 0.5,
+        "ewmaCpu": 0.5,
         "scoreExponent": 0.3
     },
     "metrics": {
