@@ -48,11 +48,14 @@ data:
           - source_labels: [__meta_kubernetes_node_label_node_role_kubernetes_io_worker]
             regex: "true"
             action: keep
-          # proberv2 queries instance="<InternalIP>:9100"
           - source_labels: [__address__]
             regex: (.+):\d+
             replacement: $1:9100
             target_label: __address__
+          # proberv2 queries instance="<InternalIP>:9100", but node discovery
+          # sets instance to the node name, so it has to be overwritten
+          - source_labels: [__address__]
+            target_label: instance
           - source_labels: [__meta_kubernetes_node_name]
             target_label: node
 
