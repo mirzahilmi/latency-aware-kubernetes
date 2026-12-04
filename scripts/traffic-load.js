@@ -1,6 +1,7 @@
 import http from "k6/http";
 import { SharedArray } from "k6/data";
 import { check } from "k6";
+import { Counter } from "k6/metrics";
 
 // Each node receives an independent Poisson process at its mean rate: the gaps
 // between arrivals are exponentially distributed, and k6 replays the resulting
@@ -15,6 +16,10 @@ import { check } from "k6";
 // VUs reserved per req/s of peak rate (Little's law). Every VU is a JS runtime,
 // so a looser budget gets long runs OOM-killed.
 const RESPONSE_TIME_BUDGET_SECONDS = 1;
+
+// Tagged with the node the request entered through and the node whose pod served
+// it; serving_node is "none" when no response came back with the header.
+const requestsByServingNode = new Counter("requests_by_serving_node");
 
 const nodes = new SharedArray("nodes", function () {
   return JSON.parse(open("./config.json")).nodes;
@@ -73,7 +78,7 @@ function buildScenarios() {
       stages: stagesHolding(arrivals),
       preAllocatedVUs: virtualUsers,
       maxVUs: virtualUsers,
-      env: { TARGET: nodes[nodeIndex].ip },
+      env: { TARGET: nodes[nodeIndex].ip, ENTRY_NODE: nodes[nodeIndex].hostname },
     };
   });
   return scenarios;
@@ -89,4 +94,8 @@ export const options = {
 export default function () {
   const res = http.get(`http://${__ENV.TARGET}:30000`, { timeout: "300s" });
   check(res, { "status is 200": (res) => res.status === 200 });
+  requestsByServingNode.add(1, {
+    entry_node: __ENV.ENTRY_NODE,
+    serving_node: res.headers["X-Served-By-Node"] || "none",
+  });
 }
