@@ -202,8 +202,11 @@ for i in $(seq 0 $((NODE_COUNT - 1))); do
     # 3. Label node with primary NIC
     kubectl label node "$HOSTNAME" primary-nic="$NIC" --overwrite
 
-    # 4. Set tc latency on the pod bridge (all traffic entering a pod here)
+    # 4. Set tc latency on the pod bridge (all traffic entering a pod here).
+    #    After a reboot cni0 only appears once a pod starts on the node.
     ssh -t "${SSH_USER}@${IP}" "\
+timeout 300 sh -c 'until [ -e /sys/class/net/cni0 ]; do sleep 5; done' || \
+{ echo '  error: cni0 did not appear within 5 minutes' >&2; exit 1; }; \
 sudo tc qdisc del dev $NIC root 2>/dev/null || true && \
 sudo tc qdisc del dev flannel.1 root 2>/dev/null || true && \
 sudo tc qdisc del dev cni0 root 2>/dev/null || true && \
