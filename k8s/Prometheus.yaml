@@ -13,6 +13,9 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes/metrics"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -74,6 +77,29 @@ data:
           # not "node": proberv2 series already use that label for the scored site
           - source_labels: [__meta_kubernetes_node_name]
             target_label: gateway
+      # CPU and memory of the riset pods, to measure proberv2's own overhead
+      - job_name: cadvisor
+        # cAdvisor refreshes its counters every 10 to 15 s, and scraping it costs
+        # CPU on the nodes under test
+        scrape_interval: 15s
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        tls_config:
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_node_label_node_role_kubernetes_io_worker]
+            regex: "true"
+            action: keep
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+        metric_relabel_configs:
+          - source_labels: [__name__, namespace]
+            regex: (container_cpu_usage_seconds_total|container_memory_working_set_bytes);riset
+            action: keep
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
