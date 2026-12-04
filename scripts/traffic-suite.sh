@@ -91,8 +91,41 @@ verify_delays() {
     done
 }
 
+PROBERV2_TABLE="mirzaganteng"
+
+# Results are attributed to the environment, so every worker has to route
+# NodePort traffic through that environment's datapath
+verify_datapath() {
+    jq -r '.nodes[] | "\(.hostname) \(.ip)"' "$CONFIG" | while read -r hostname ip; do
+        proxy_mode="$(ssh "$SSH_USER@$ip" curl -s --max-time 5 localhost:10249/proxyMode < /dev/null)"
+        [ "$proxy_mode" = "$EXPECTED_PROXY_MODE" ] ||
+            fail "$hostname runs kube-proxy in ${proxy_mode:-unknown} mode but $ENVIRONMENT needs $EXPECTED_PROXY_MODE, run setup-nodes.sh --proxy-mode $EXPECTED_PROXY_MODE"
+
+        if [ "$ENVIRONMENT" = "IPVS_LC" ]; then
+            ssh "$SSH_USER@$ip" sudo -n ipvsadm -Ln -t "$ip:30000" < /dev/null | grep -q " lc" ||
+                fail "$hostname does not schedule NodePort 30000 with IPVS least connection"
+        fi
+
+        proberv2_rules="$(ssh "$SSH_USER@$ip" sudo -n nft list table ip "$PROBERV2_TABLE" < /dev/null 2> /dev/null)"
+        if [ "$ENVIRONMENT" = "EWMA" ]; then
+            printf '%s' "$proberv2_rules" | grep -q "numgen random" ||
+                fail "$hostname has no proberv2 load balancing rule in nftables table $PROBERV2_TABLE"
+        else
+            [ -z "$proberv2_rules" ] ||
+                fail "$hostname still has the proberv2 nftables table $PROBERV2_TABLE, remove proberv2 first"
+        fi
+    done
+}
+
 ENVIRONMENT="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
 shift
+
+case "$ENVIRONMENT" in
+    BASELINE | EWMA) EXPECTED_PROXY_MODE="iptables" ;;
+    IPVS_LC) EXPECTED_PROXY_MODE="ipvs" ;;
+    *) fail "unknown environment: $ENVIRONMENT" ;;
+esac
+
 TESTCASES="${*:-1 2 3 4 5 6 7 8}"
 
 for testcase in $TESTCASES; do
@@ -139,6 +172,7 @@ for repetition in $(seq 1 "$REPETITIONS"); do
         sleep 60
 
         verify_delays || exit 1
+        verify_datapath || exit 1
 
         RATES="$(testcase_rates "$testcase")"
         export RATES
