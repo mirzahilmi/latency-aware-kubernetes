@@ -73,6 +73,24 @@ jq -r '.nodes[] | "\(.hostname) \(.ip)"' "$CONFIG" | while read -r hostname ip; 
         fail "$CONFIG says $hostname is $ip but its InternalIP is $internal_ip"
 done || exit 1
 
+# k6 opens a new connection per request, so at a few thousand req/s the default
+# table fills within seconds and requests fail with dial timeouts
+conntrack_max="$(cat /proc/sys/net/netfilter/nf_conntrack_max 2> /dev/null || echo 524288)"
+time_wait_seconds="$(cat /proc/sys/net/netfilter/nf_conntrack_tcp_timeout_time_wait 2> /dev/null || echo 30)"
+[ "$conntrack_max" -ge 524288 ] && [ "$time_wait_seconds" -le 30 ] ||
+    fail "conntrack on this host is too small for the load, run:
+  sudo sysctl -w net.netfilter.nf_conntrack_max=524288 net.netfilter.nf_conntrack_tcp_timeout_time_wait=30"
+
+SSH_USER="member"
+
+# Delays on cni0 are lost whenever a worker reboots
+verify_delays() {
+    jq -r '.nodes[] | "\(.hostname) \(.ip) \(.latency)"' "$CONFIG" | while read -r hostname ip latency; do
+        ssh "$SSH_USER@$ip" tc qdisc show dev cni0 < /dev/null | grep -q "delay $latency" ||
+            fail "$hostname has no $latency delay on cni0, run setup-nodes.sh"
+    done
+}
+
 ENVIRONMENT="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
 shift
 TESTCASES="${*:-1 2 3 4 5 6 7 8}"
@@ -120,6 +138,8 @@ for repetition in $(seq 1 "$REPETITIONS"); do
         # Cooldown from the previous testcase, and settling time for fresh EWMA scores
         sleep 60
 
+        verify_delays || exit 1
+
         RATES="$(testcase_rates "$testcase")"
         export RATES
 
@@ -134,7 +154,8 @@ for repetition in $(seq 1 "$REPETITIONS"); do
 
         echo "Running testcase $testcase repetition $repetition/$REPETITIONS on $ENVIRONMENT, mean req/s per node: $RATES"
         started_at="$(date --iso-8601=seconds)"
-        k6 run "$@" --no-thresholds traffic-load.js
+        # The load generator's CPU caps the load; these cut k6's own share of it
+        GOGC=200 GOMEMLIMIT=3000MiB k6 run "$@" --no-thresholds --no-summary traffic-load.js
         ended_at="$(date --iso-8601=seconds)"
         echo "$ENVIRONMENT,$testcase,$repetition,$started_at,$ended_at" >> "$RUN_TIMES_CSV"
 
