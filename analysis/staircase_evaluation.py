@@ -35,8 +35,8 @@ Why the two extra outputs matter:
     ~0; an EWMA-smoothed one shows whatever its damping costs.
 
 Both windows discard the leading warmup_s of their step (recorded in the
-schedule). With latencyInterval 5s and alpha 0.3 the prober's EWMA time constant
-is ~17s, so ~50s of settling plus up to nftUpdateInterval of nftables staleness
+schedule). With latencyInterval 10s and alpha 0.5 the prober's EWMA time constant
+is ~14s, so ~50s of settling plus up to nftUpdateInterval of nftables staleness
 has to be thrown away before a step is in steady state.
 
 Pipeline mirrors fill_evaluation_table.py: DuckDB streams the CSVs (they run to

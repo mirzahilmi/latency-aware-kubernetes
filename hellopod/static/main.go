@@ -39,7 +39,7 @@ func main() {
 
 	envCpuCost := os.Getenv("TARGET_CPU_COST_IN_MILLISECONDS")
 	if envCpuCost == "" {
-		envCpuCost = "5"
+		envCpuCost = "2"
 	}
 	cpuCost, err := strconv.Atoi(envCpuCost)
 	if err != nil {
